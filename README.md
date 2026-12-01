@@ -162,15 +162,3 @@ npm run test:coverage
 | `POST` | `/api/chat/reset` | `{ sessionId? }` | Mereset riwayat sesi percakapan dan melepas *admin takeover* |
 | `GET` | `/api/chat/store-state` | - | Mengambil status operasional toko dan batas kuota mingguan |
 | `POST` | `/api/chat/store-state` | `{ isFullOrder?, forceManual?, adminManualOffline?, maxPesananPerMinggu?, estimasiBukaOrder? }` | Mengubah status operasional toko dari dashboard admin |
-
-## Hasil Tampilan Praktikum
-
-Berikut adalah bukti screenshot Tugas Pertemuan 11 yang sudah berhasil dijalankan:
-
-![Tampilan Aplikasi](pic/1.png)
-![Tampilan Aplikasi](pic/2.png)
-![Tampilan Aplikasi](pic/3.png)
-![Tampilan Aplikasi](pic/4.png)
-![Tampilan Aplikasi](pic/5.png)
-![Tampilan Aplikasi](pic/6.png)
-![Tampilan Aplikasi](pic/7.png)
