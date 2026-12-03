@@ -121,7 +121,7 @@ const isAnyKeyPaused = (sessionKeys) => {
   return sessionKeys.some((key) => storeState.isBotPausedForSession(key));
 };
 
-const sendBotReply = async (client, chatId, text) => {
+const sendBotReply = async (client, chatId, text, { keepUnread = true } = {}) => {
   const cleanText = String(text || '').trim();
   if (!cleanText) return;
 
@@ -131,8 +131,9 @@ const sendBotReply = async (client, chatId, text) => {
     expiresAt: Date.now() + 30 * 1000
   });
 
+  let chat = null;
   try {
-    const chat = await client.getChatById(chatId);
+    chat = await client.getChatById(chatId);
     await chat.sendStateTyping();
     await sleep(1200 + Math.floor(Math.random() * 1000));
     await chat.clearState();
@@ -151,6 +152,16 @@ const sendBotReply = async (client, chatId, text) => {
   if (serializedId) {
     botSentMessageIds.add(serializedId);
     setTimeout(() => botSentMessageIds.delete(serializedId), 3 * 60 * 1000);
+  }
+
+  if (keepUnread) {
+    try {
+      await sleep(400);
+      const targetChat = chat || (await client.getChatById(chatId));
+      await targetChat.markUnread();
+    } catch (_) {
+      // Abaikan jika gagal menandai unread
+    }
   }
 };
 
@@ -244,14 +255,24 @@ const initWhatsApp = () => {
         if (command === '/stopall') {
           storeState.setGlobalBotPaused(true);
           console.log('[WA Takeover] GLOBAL STOP (/stopall): Bot berhenti membalas SEMUA pesan.');
-          await sendBotReply(client, primaryChatId, '🛑 _BakeryBot DINONAKTIFKAN untuk semua chat. Ketik /botall untuk mengaktifkan kembali._');
+          await sendBotReply(
+            client,
+            primaryChatId,
+            '🛑 _BakeryBot DINONAKTIFKAN untuk semua chat. Ketik /botall untuk mengaktifkan kembali._',
+            { keepUnread: false }
+          );
           return;
         }
 
         if (command === '/botall') {
           storeState.setGlobalBotPaused(false);
           console.log('[WA Takeover] GLOBAL START (/botall): Bot aktif kembali untuk SEMUA pesan.');
-          await sendBotReply(client, primaryChatId, '✅ _BakeryBot DIAKTIFKAN kembali untuk semua chat._');
+          await sendBotReply(
+            client,
+            primaryChatId,
+            '✅ _BakeryBot DIAKTIFKAN kembali untuk semua chat._',
+            { keepUnread: false }
+          );
           return;
         }
 
@@ -264,7 +285,7 @@ const initWhatsApp = () => {
               defaultKontak: nomorPelanggan
             });
             if (result?.reply) {
-              await sendBotReply(client, primaryChatId, result.reply);
+              await sendBotReply(client, primaryChatId, result.reply, { keepUnread: false });
             }
           }
           return;
@@ -274,14 +295,24 @@ const initWhatsApp = () => {
         if (command === '/bot') {
           sessionKeys.forEach((key) => storeState.releaseAdminTakeover(key));
           console.log(`[WA Takeover] Bot diaktifkan kembali untuk ${sessionKeys.join(', ')}`);
-          await sendBotReply(client, primaryChatId, '🤖 _BakeryBot kembali aktif menangani percakapan ini._');
+          await sendBotReply(
+            client,
+            primaryChatId,
+            '🤖 _BakeryBot kembali aktif menangani percakapan ini._',
+            { keepUnread: false }
+          );
           return;
         }
 
         if (command === '/stop') {
           sessionKeys.forEach((key) => storeState.markAdminTakeover(key, { forceManual: true }));
           console.log(`[WA Takeover] Bot dinonaktifkan manual (/stop) untuk ${sessionKeys.join(', ')}`);
-          await sendBotReply(client, primaryChatId, '⏸️ _BakeryBot dijeda untuk chat ini. Ketik /bot untuk mengaktifkan lagi._');
+          await sendBotReply(
+            client,
+            primaryChatId,
+            '⏸️ _BakeryBot dijeda untuk chat ini. Ketik /bot untuk mengaktifkan lagi._',
+            { keepUnread: false }
+          );
           return;
         }
 
