@@ -22,6 +22,13 @@ const IGNORED_MSG_TYPES = new Set([
   'reaction'
 ]);
 
+const renderProgressBar = (percent, width = 20) => {
+  const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+  const filled = Math.round((clamped / 100) * width);
+  const empty = width - filled;
+  return `[${'█'.repeat(filled)}${'░'.repeat(empty)}] ${String(clamped).padStart(3, ' ')}%`;
+};
+
 const getBrowserExecutablePath = () => {
   const candidates = [
     'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
@@ -167,6 +174,51 @@ const sendBotReply = async (client, chatId, text, { keepUnread = true } = {}) =>
 
 const initWhatsApp = () => {
   let botStartTime = Math.floor(Date.now() / 1000);
+  let hasActiveProgressLine = false;
+  let syncInterval = null;
+  let syncStartTime = null;
+
+  const stopSyncProgress = (completed = false) => {
+    if (syncInterval) {
+      clearInterval(syncInterval);
+      syncInterval = null;
+    }
+
+    if (hasActiveProgressLine) {
+      if (completed && syncStartTime) {
+        const elapsed = ((Date.now() - syncStartTime) / 1000).toFixed(1);
+        const line = `[WhatsApp] ${renderProgressBar(100)} Sinkronisasi chat selesai! (${elapsed}s)`;
+        process.stdout.write(`\r${line.padEnd(78, ' ')}\n`);
+      } else {
+        process.stdout.write('\n');
+      }
+      hasActiveProgressLine = false;
+    }
+    syncStartTime = null;
+  };
+
+  const startSyncProgress = () => {
+    stopSyncProgress(false);
+    syncStartTime = Date.now();
+    const frames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+    let tick = 0;
+
+    const draw = () => {
+      const elapsedSec = (Date.now() - syncStartTime) / 1000;
+      // Naik bertahap dari 60% menuju 95% selama menunggu event 'ready'
+      const pseudoPercent = 60 + Math.floor(35 * (1 - Math.exp(-elapsedSec / 6)));
+      const spinner = frames[tick % frames.length];
+      tick += 1;
+
+      const line = `[WhatsApp] ${renderProgressBar(pseudoPercent)} ${spinner} Menyinkronkan chat (${elapsedSec.toFixed(1)}s)...`;
+      process.stdout.write(`\r${line.padEnd(78, ' ')}`);
+      hasActiveProgressLine = true;
+    };
+
+    draw();
+    syncInterval = setInterval(draw, 250);
+  };
+
   const executablePath = getBrowserExecutablePath();
 
   if (executablePath) {
@@ -190,29 +242,44 @@ const initWhatsApp = () => {
   });
 
   client.on('qr', (qr) => {
+    stopSyncProgress(false);
     console.log('\n[WhatsApp] Scan QR Code ini dari WA di HP kamu (Perangkat Tertaut):');
     qrcode.generate(qr, { small: true });
   });
 
   client.on('loading_screen', (percent, message) => {
-    console.log(`[WhatsApp] Loading ${percent}% - ${message}`);
+    const line = `[WhatsApp] ${renderProgressBar(percent)} Memuat ${message}...`;
+    process.stdout.write(`\r${line.padEnd(78, ' ')}`);
+    hasActiveProgressLine = true;
+    if (percent >= 100) {
+      process.stdout.write('\n');
+      hasActiveProgressLine = false;
+    }
   });
 
   client.on('authenticated', () => {
-    console.log('[WhatsApp] Autentikasi berhasil, menyinkronkan chat...');
+    if (hasActiveProgressLine) {
+      process.stdout.write('\n');
+      hasActiveProgressLine = false;
+    }
+    console.log('[WhatsApp] Autentikasi berhasil!');
+    startSyncProgress();
   });
 
   client.on('ready', () => {
+    stopSyncProgress(true);
     botStartTime = Math.floor(Date.now() / 1000);
     console.log('[WhatsApp] Bot WA terhubung & siap melayani!');
     console.log('[WhatsApp] Command Admin: "/stop" & "/bot" (per chat) | "/stopall" & "/botall" (semua chat)');
   });
 
   client.on('auth_failure', (msg) => {
+    stopSyncProgress(false);
     console.error('[WhatsApp] Autentikasi gagal:', msg);
   });
 
   client.on('disconnected', (reason) => {
+    stopSyncProgress(false);
     console.warn('[WhatsApp] Koneksi terputus:', reason);
   });
 
