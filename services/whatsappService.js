@@ -75,6 +75,51 @@ const isBotOwnMessage = (msg, body) => {
   return false;
 };
 
+const resolveSessionKeys = async (msg) => {
+  const keys = new Set();
+  const primaryChatId = msg.id?.remote || (msg.fromMe ? msg.to : msg.from);
+
+  if (primaryChatId) keys.add(primaryChatId);
+  if (msg.from && !msg.fromMe) keys.add(msg.from);
+  if (msg.to && msg.fromMe) keys.add(msg.to);
+
+  let nomorPelanggan = primaryChatId ? formatNomorIndo(primaryChatId.split('@')[0]) : null;
+
+  try {
+    const chat = await msg.getChat();
+    if (chat?.id?._serialized) {
+      keys.add(chat.id._serialized);
+    }
+
+    const contact = msg.fromMe && chat?.getContact
+      ? await chat.getContact()
+      : await msg.getContact();
+
+    if (contact?.number) {
+      nomorPelanggan = formatNomorIndo(contact.number);
+    }
+    if (contact?.id?._serialized) {
+      keys.add(contact.id._serialized);
+    }
+  } catch (_) {
+    // Fallback jika metadata chat/kontak gagal diambil
+  }
+
+  if (nomorPelanggan) {
+    keys.add(`phone:${nomorPelanggan}`);
+  }
+
+  return {
+    primaryChatId,
+    sessionKeys: Array.from(keys),
+    nomorPelanggan
+  };
+};
+
+const isAnyKeyPaused = (sessionKeys) => {
+  return sessionKeys.some((key) => storeState.isBotPausedForSession(key));
+};
+
 const sendBotReply = async (client, chatId, text) => {
   const cleanText = String(text || '').trim();
   if (!cleanText) return;
@@ -161,7 +206,6 @@ const initWhatsApp = () => {
 
   client.on('message_create', async (msg) => {
     try {
-      // Abaikan pesan lama hasil sinkronisasi awal (toleransi selisih jam 15 detik)
       if (msg.timestamp && msg.timestamp < botStartTime - 15) {
         return;
       }
@@ -170,14 +214,13 @@ const initWhatsApp = () => {
         return;
       }
 
-      const chatId = msg.fromMe ? msg.to : msg.from;
-      if (!chatId) return;
+      const rawChatId = msg.id?.remote || (msg.fromMe ? msg.to : msg.from);
+      if (!rawChatId) return;
 
-      // Abaikan grup, status/story, dan channel/newsletter
       if (
-        chatId.endsWith('@g.us') ||
-        chatId === 'status@broadcast' ||
-        chatId.endsWith('@newsletter')
+        rawChatId.endsWith('@g.us') ||
+        rawChatId === 'status@broadcast' ||
+        rawChatId.endsWith('@newsletter')
       ) {
         return;
       }
@@ -193,39 +236,41 @@ const initWhatsApp = () => {
           return;
         }
 
+        const { primaryChatId, sessionKeys, nomorPelanggan } = await resolveSessionKeys(msg);
+
         // Fitur tes mandiri lewat "Message Yourself" pakai awalan /test
         if (msg.from === msg.to) {
           if (body.toLowerCase().startsWith('/test ')) {
             const testMsg = body.slice(6).trim();
-            const nomorSendiri = formatNomorIndo(chatId.split('@')[0]);
             const result = await geminiService.generateChatReply(testMsg, {
               sessionId: 'wa-self-test',
-              defaultKontak: nomorSendiri
+              defaultKontak: nomorPelanggan
             });
             if (result?.reply) {
-              await sendBotReply(client, chatId, result.reply);
+              await sendBotReply(client, primaryChatId, result.reply);
             }
           }
           return;
         }
 
         if (body.toLowerCase() === '/bot') {
-          storeState.releaseAdminTakeover(chatId);
-          console.log(`[WA Takeover] Bot diaktifkan kembali untuk ${chatId}`);
-          await sendBotReply(client, chatId, '🤖 _BakeryBot kembali aktif menangani percakapan ini._');
+          sessionKeys.forEach((key) => storeState.releaseAdminTakeover(key));
+          console.log(`[WA Takeover] Bot diaktifkan kembali untuk ${sessionKeys.join(', ')}`);
+          await sendBotReply(client, primaryChatId, '🤖 _BakeryBot kembali aktif menangani percakapan ini._');
           return;
         }
 
         if (body.toLowerCase() === '/stop') {
-          storeState.markAdminTakeover(chatId);
-          console.log(`[WA Takeover] Bot dinonaktifkan manual oleh admin untuk ${chatId}`);
+          sessionKeys.forEach((key) => storeState.markAdminTakeover(key, { forceManual: true }));
+          console.log(`[WA Takeover] Bot dinonaktifkan manual (/stop) untuk ${sessionKeys.join(', ')}`);
+          await sendBotReply(client, primaryChatId, '⏸️ _BakeryBot dijeda untuk chat ini. Ketik /bot untuk mengaktifkan lagi._');
           return;
         }
 
         // Ketikan manual murni dari HP Admin
-        storeState.markAdminTakeover(chatId);
+        sessionKeys.forEach((key) => storeState.markAdminTakeover(key));
         console.log(
-          `[WA Takeover] Admin membalas manual ke ${chatId} (device=${msg.deviceType}, teks="${body.slice(0, 25)}") -> Bot pause otomatis.`
+          `[WA Takeover] Admin membalas manual ke ${sessionKeys.join(', ')} (teks="${body.slice(0, 25)}") -> Bot pause otomatis.`
         );
         return;
       }
@@ -233,42 +278,34 @@ const initWhatsApp = () => {
       // ========================================================
       // 2. JIKA PESAN MASUK DARI PELANGGAN (!msg.fromMe)
       // ========================================================
-      if (storeState.isBotPausedForSession(chatId)) {
-        console.log(`[WA Skip] Pesan dari ${chatId} dilewati (sedang di-takeover Admin).`);
+      const { primaryChatId, sessionKeys, nomorPelanggan } = await resolveSessionKeys(msg);
+
+      if (isAnyKeyPaused(sessionKeys)) {
+        console.log(`[WA Skip] Pesan dari ${nomorPelanggan || primaryChatId} dilewati (sedang di-takeover Admin).`);
         return;
       }
 
-      const prevTask = chatQueues.get(chatId) || Promise.resolve();
+      const prevTask = chatQueues.get(primaryChatId) || Promise.resolve();
       const nextTask = prevTask.then(async () => {
         try {
-          if (storeState.isBotPausedForSession(chatId)) return;
-
-          let nomorPelanggan = formatNomorIndo(chatId.split('@')[0]);
-          try {
-            const contact = await msg.getContact();
-            if (contact?.number) {
-              nomorPelanggan = formatNomorIndo(contact.number);
-            }
-          } catch (_) {
-            // Fallback ke ID pengirim jika getContact gagal
-          }
+          if (isAnyKeyPaused(sessionKeys)) return;
 
           console.log(`[WA Masuk] ${nomorPelanggan}: ${body}`);
 
           const result = await geminiService.generateChatReply(body, {
-            sessionId: chatId,
+            sessionId: nomorPelanggan ? `wa-${nomorPelanggan}` : primaryChatId,
             defaultKontak: nomorPelanggan
           });
 
-          if (result?.reply && !storeState.isBotPausedForSession(chatId)) {
-            await sendBotReply(client, chatId, result.reply);
+          if (result?.reply && !isAnyKeyPaused(sessionKeys)) {
+            await sendBotReply(client, primaryChatId, result.reply);
           }
         } catch (err) {
-          console.error(`[WA Error] Gagal memproses pesan ${chatId}:`, err.message);
+          console.error(`[WA Error] Gagal memproses pesan ${primaryChatId}:`, err.message);
         }
       });
 
-      chatQueues.set(chatId, nextTask);
+      chatQueues.set(primaryChatId, nextTask);
     } catch (error) {
       console.error('[WA Listener Error]:', error.message);
     }
