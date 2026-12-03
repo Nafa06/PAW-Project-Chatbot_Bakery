@@ -1,14 +1,15 @@
 const state = {
-  manualFullOrder: false,   // Dikunci Admin (bot tidak bisa menonaktifkan)
-  autoFullOrder: false,     // Diaktifkan otomatis bot jika kuota mingguan/antrean penuh
-  maxPesananPerMinggu: 10,  // Batas maksimal pesanan per minggu
-  estimasiBukaOrder: '',    // Estimasi tanggal bisa pesan lagi
-  jamBuka: 9,               // 09:00 WIB
-  jamTutup: 21,             // 21:00 WIB
+  manualFullOrder: false, // Dikunci Admin (bot tidak bisa menonaktifkan)
+  autoFullOrder: false, // Diaktifkan otomatis bot jika kuota mingguan/antrean penuh
+  maxPesananPerMinggu: 10, // Batas maksimal pesanan per minggu
+  estimasiBukaOrder: '', // Estimasi tanggal bisa pesan lagi
+  jamBuka: 9, // 09:00 WIB
+  jamTutup: 21, // 21:00 WIB
   adminManualOffline: false // Simulasi luar jam operasional / admin offline manual
 };
 
 const activeTakeovers = new Map();
+const manualStopSessions = new Set(); // Khusus perintah eksplisit /stop dari WA
 const TAKEOVER_TIMEOUT_MS = 30 * 60 * 1000;
 
 const getWibNow = () => {
@@ -61,7 +62,6 @@ const setAdminToggle = ({
 
   if (typeof isFullOrder === 'boolean') {
     if (isFullOrder) {
-      // Kunci manual hanya jika sebelumnya memang OPEN, atau admin memaksa lock manual
       if (!wasFull || forceManual === true) {
         state.manualFullOrder = true;
       }
@@ -104,18 +104,29 @@ const setBotAutoFullOrder = (shouldBeFull, estimasiTanggal = '') => {
 };
 
 // --- Manajemen Takeover Admin (Siap untuk WA & Web) ---
-const markAdminTakeover = (sessionId) => {
+const markAdminTakeover = (sessionId, { forceManual = false } = {}) => {
   if (!sessionId) return;
   activeTakeovers.set(sessionId, Date.now());
+  if (forceManual) {
+    manualStopSessions.add(sessionId);
+  }
 };
 
 const releaseAdminTakeover = (sessionId) => {
   if (!sessionId) return;
   activeTakeovers.delete(sessionId);
+  manualStopSessions.delete(sessionId);
 };
 
 const isBotPausedForSession = (sessionId) => {
-  if (!sessionId || !activeTakeovers.has(sessionId)) return false;
+  if (!sessionId) return false;
+
+  // Jika admin mengetik /stop secara eksplisit, tetap pause walau di luar jam operasional
+  if (manualStopSessions.has(sessionId)) {
+    return true;
+  }
+
+  if (!activeTakeovers.has(sessionId)) return false;
 
   if (isAdminOffline()) {
     return false;
