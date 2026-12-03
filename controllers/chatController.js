@@ -3,8 +3,19 @@ const storeState = require('../config/storeState');
 
 const handleChat = async (req, res) => {
   try {
-    const message = req.cleanMessage;
-    const sessionId = req.body.sessionId || 'web-default';
+    const rawMessage = req.cleanMessage ?? req.body?.message;
+    if (typeof rawMessage !== 'string' || !rawMessage.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: 'Pesan tidak boleh kosong!'
+      });
+    }
+
+    const message = rawMessage.trim();
+    const rawSessionId = req.body?.sessionId;
+    const sessionId = typeof rawSessionId === 'string' && rawSessionId.trim()
+      ? rawSessionId.trim().slice(0, 64)
+      : 'web-default';
 
     if (storeState.isBotPausedForSession(sessionId)) {
       return res.status(200).json({
@@ -37,7 +48,11 @@ const handleChat = async (req, res) => {
 };
 
 const resetChat = (req, res) => {
-  const sessionId = req.body?.sessionId || 'web-default';
+  const rawSessionId = req.body?.sessionId;
+  const sessionId = typeof rawSessionId === 'string' && rawSessionId.trim()
+    ? rawSessionId.trim().slice(0, 64)
+    : 'web-default';
+
   geminiService.resetChatSession(sessionId);
   storeState.releaseAdminTakeover(sessionId);
 
@@ -65,7 +80,8 @@ const getStoreState = async (req, res) => {
 
 const updateStoreState = async (req, res) => {
   try {
-    storeState.setAdminToggle(req.body || {});
+    const payload = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    storeState.setAdminToggle(payload);
     await geminiService.cekKapasitasDanBentrok(null);
 
     return res.status(200).json({
