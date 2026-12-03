@@ -58,16 +58,16 @@ const isBotOwnMessage = (msg, body) => {
     return true;
   }
 
-  if (shortId.startsWith('3EB0')) {
-    return true;
-  }
-
   cleanupPendingReplies();
   const matched = pendingBotReplies.some((item) => item.text === body);
   if (matched) {
     if (shortId) {
       botSentMessageIds.add(shortId);
       setTimeout(() => botSentMessageIds.delete(shortId), 3 * 60 * 1000);
+    }
+    if (serializedId) {
+      botSentMessageIds.add(serializedId);
+      setTimeout(() => botSentMessageIds.delete(serializedId), 3 * 60 * 1000);
     }
     return true;
   }
@@ -117,6 +117,7 @@ const resolveSessionKeys = async (msg) => {
 };
 
 const isAnyKeyPaused = (sessionKeys) => {
+  if (storeState.isGlobalBotPaused()) return true;
   return sessionKeys.some((key) => storeState.isBotPausedForSession(key));
 };
 
@@ -193,7 +194,7 @@ const initWhatsApp = () => {
   client.on('ready', () => {
     botStartTime = Math.floor(Date.now() / 1000);
     console.log('[WhatsApp] Bot WA terhubung & siap melayani!');
-    console.log('[WhatsApp] Perintah Admin di chat pelanggan: "/bot" (aktifkan bot lagi), "/stop" (takeover manual)');
+    console.log('[WhatsApp] Command Admin: "/stop" & "/bot" (per chat) | "/stopall" & "/botall" (semua chat)');
   });
 
   client.on('auth_failure', (msg) => {
@@ -237,10 +238,26 @@ const initWhatsApp = () => {
         }
 
         const { primaryChatId, sessionKeys, nomorPelanggan } = await resolveSessionKeys(msg);
+        const command = body.toLowerCase();
+
+        // Command Global (bisa diketik dari chat pelanggan maupun Message Yourself)
+        if (command === '/stopall') {
+          storeState.setGlobalBotPaused(true);
+          console.log('[WA Takeover] GLOBAL STOP (/stopall): Bot berhenti membalas SEMUA pesan.');
+          await sendBotReply(client, primaryChatId, '🛑 _BakeryBot DINONAKTIFKAN untuk semua chat. Ketik /botall untuk mengaktifkan kembali._');
+          return;
+        }
+
+        if (command === '/botall') {
+          storeState.setGlobalBotPaused(false);
+          console.log('[WA Takeover] GLOBAL START (/botall): Bot aktif kembali untuk SEMUA pesan.');
+          await sendBotReply(client, primaryChatId, '✅ _BakeryBot DIAKTIFKAN kembali untuk semua chat._');
+          return;
+        }
 
         // Fitur tes mandiri lewat "Message Yourself" pakai awalan /test
         if (msg.from === msg.to) {
-          if (body.toLowerCase().startsWith('/test ')) {
+          if (command.startsWith('/test ')) {
             const testMsg = body.slice(6).trim();
             const result = await geminiService.generateChatReply(testMsg, {
               sessionId: 'wa-self-test',
@@ -253,21 +270,22 @@ const initWhatsApp = () => {
           return;
         }
 
-        if (body.toLowerCase() === '/bot') {
+        // Command Per-Chat
+        if (command === '/bot') {
           sessionKeys.forEach((key) => storeState.releaseAdminTakeover(key));
           console.log(`[WA Takeover] Bot diaktifkan kembali untuk ${sessionKeys.join(', ')}`);
           await sendBotReply(client, primaryChatId, '🤖 _BakeryBot kembali aktif menangani percakapan ini._');
           return;
         }
 
-        if (body.toLowerCase() === '/stop') {
+        if (command === '/stop') {
           sessionKeys.forEach((key) => storeState.markAdminTakeover(key, { forceManual: true }));
           console.log(`[WA Takeover] Bot dinonaktifkan manual (/stop) untuk ${sessionKeys.join(', ')}`);
           await sendBotReply(client, primaryChatId, '⏸️ _BakeryBot dijeda untuk chat ini. Ketik /bot untuk mengaktifkan lagi._');
           return;
         }
 
-        // Ketikan manual murni dari HP Admin
+        // Ketikan manual murni dari HP / WA Web Admin
         sessionKeys.forEach((key) => storeState.markAdminTakeover(key));
         console.log(
           `[WA Takeover] Admin membalas manual ke ${sessionKeys.join(', ')} (teks="${body.slice(0, 25)}") -> Bot pause otomatis.`
@@ -281,7 +299,8 @@ const initWhatsApp = () => {
       const { primaryChatId, sessionKeys, nomorPelanggan } = await resolveSessionKeys(msg);
 
       if (isAnyKeyPaused(sessionKeys)) {
-        console.log(`[WA Skip] Pesan dari ${nomorPelanggan || primaryChatId} dilewati (sedang di-takeover Admin).`);
+        const alasan = storeState.isGlobalBotPaused() ? 'global /stopall aktif' : 'sedang di-takeover Admin';
+        console.log(`[WA Skip] Pesan dari ${nomorPelanggan || primaryChatId} dilewati (${alasan}).`);
         return;
       }
 

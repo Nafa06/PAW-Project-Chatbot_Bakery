@@ -5,11 +5,12 @@ const state = {
   estimasiBukaOrder: '', // Estimasi tanggal bisa pesan lagi
   jamBuka: 9, // 09:00 WIB
   jamTutup: 21, // 21:00 WIB
-  adminManualOffline: false // Simulasi luar jam operasional / admin offline manual
+  adminManualOffline: false, // Simulasi luar jam operasional / admin offline manual
+  globalBotPaused: false // Global pause (/stopall) untuk mematikan bot di semua chat
 };
 
 const activeTakeovers = new Map();
-const manualStopSessions = new Set(); // Khusus perintah eksplisit /stop dari WA
+const manualStopSessions = new Set(); // Khusus perintah eksplisit /stop per chat
 const TAKEOVER_TIMEOUT_MS = 30 * 60 * 1000;
 
 const getWibNow = () => {
@@ -46,6 +47,7 @@ const getState = () => {
     isOutsideHours: adminOffline,
     isAdminOffline: adminOffline,
     adminManualOffline: state.adminManualOffline,
+    globalBotPaused: state.globalBotPaused,
     jamOperasionalText: '09:00 - 21:00 WIB'
   };
 };
@@ -103,7 +105,21 @@ const setBotAutoFullOrder = (shouldBeFull, estimasiTanggal = '') => {
   return getState();
 };
 
-// --- Manajemen Takeover Admin (Siap untuk WA & Web) ---
+// --- Manajemen Takeover Admin (Global & Per-Chat) ---
+const setGlobalBotPaused = (paused) => {
+  state.globalBotPaused = Boolean(paused);
+  if (!state.globalBotPaused) {
+    // Saat /botall dijalankan, bersihkan semua jeda agar bot aktif lagi untuk semua chat
+    activeTakeovers.clear();
+    manualStopSessions.clear();
+  }
+  return getState();
+};
+
+const isGlobalBotPaused = () => {
+  return state.globalBotPaused;
+};
+
 const markAdminTakeover = (sessionId, { forceManual = false } = {}) => {
   if (!sessionId) return;
   activeTakeovers.set(sessionId, Date.now());
@@ -119,6 +135,10 @@ const releaseAdminTakeover = (sessionId) => {
 };
 
 const isBotPausedForSession = (sessionId) => {
+  if (state.globalBotPaused) {
+    return true;
+  }
+
   if (!sessionId) return false;
 
   // Jika admin mengetik /stop secara eksplisit, tetap pause walau di luar jam operasional
@@ -146,6 +166,8 @@ module.exports = {
   getState,
   setAdminToggle,
   setBotAutoFullOrder,
+  setGlobalBotPaused,
+  isGlobalBotPaused,
   markAdminTakeover,
   releaseAdminTakeover,
   isBotPausedForSession
