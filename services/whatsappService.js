@@ -205,7 +205,6 @@ const initWhatsApp = () => {
 
     const draw = () => {
       const elapsedSec = (Date.now() - syncStartTime) / 1000;
-      // Naik bertahap dari 60% menuju 95% selama menunggu event 'ready'
       const pseudoPercent = 60 + Math.floor(35 * (1 - Math.exp(-elapsedSec / 6)));
       const spinner = frames[tick % frames.length];
       tick += 1;
@@ -318,28 +317,16 @@ const initWhatsApp = () => {
         const { primaryChatId, sessionKeys, nomorPelanggan } = await resolveSessionKeys(msg);
         const command = body.toLowerCase();
 
-        // Command Global (bisa diketik dari chat pelanggan maupun Message Yourself)
+        // Command Global (senyap di WA, hanya log di terminal)
         if (command === '/stopall') {
           storeState.setGlobalBotPaused(true);
           console.log('[WA Takeover] GLOBAL STOP (/stopall): Bot berhenti membalas SEMUA pesan.');
-          await sendBotReply(
-            client,
-            primaryChatId,
-            '🛑 _BakeryBot DINONAKTIFKAN untuk semua chat. Ketik /botall untuk mengaktifkan kembali._',
-            { keepUnread: false }
-          );
           return;
         }
 
         if (command === '/botall') {
           storeState.setGlobalBotPaused(false);
           console.log('[WA Takeover] GLOBAL START (/botall): Bot aktif kembali untuk SEMUA pesan.');
-          await sendBotReply(
-            client,
-            primaryChatId,
-            '✅ _BakeryBot DIAKTIFKAN kembali untuk semua chat._',
-            { keepUnread: false }
-          );
           return;
         }
 
@@ -358,35 +345,23 @@ const initWhatsApp = () => {
           return;
         }
 
-        // Command Per-Chat
+        // Command Per-Chat (senyap di WA, hanya log di terminal)
         if (command === '/bot') {
           sessionKeys.forEach((key) => storeState.releaseAdminTakeover(key));
-          console.log(`[WA Takeover] Bot diaktifkan kembali untuk ${sessionKeys.join(', ')}`);
-          await sendBotReply(
-            client,
-            primaryChatId,
-            '🤖 _BakeryBot kembali aktif menangani percakapan ini._',
-            { keepUnread: false }
-          );
+          console.log(`[WA Takeover] Bot diaktifkan kembali (/bot) untuk ${sessionKeys.join(', ')}`);
           return;
         }
 
         if (command === '/stop') {
           sessionKeys.forEach((key) => storeState.markAdminTakeover(key, { forceManual: true }));
-          console.log(`[WA Takeover] Bot dinonaktifkan manual (/stop) untuk ${sessionKeys.join(', ')}`);
-          await sendBotReply(
-            client,
-            primaryChatId,
-            '⏸️ _BakeryBot dijeda untuk chat ini. Ketik /bot untuk mengaktifkan lagi._',
-            { keepUnread: false }
-          );
+          console.log(`[WA Takeover] Bot dinonaktifkan permanen (/stop) untuk ${sessionKeys.join(', ')}`);
           return;
         }
 
-        // Ketikan manual murni dari HP / WA Web Admin
+        // Ketikan manual murni dari HP / WA Web Admin (auto-resume setelah 30 menit)
         sessionKeys.forEach((key) => storeState.markAdminTakeover(key));
         console.log(
-          `[WA Takeover] Admin membalas manual ke ${sessionKeys.join(', ')} (teks="${body.slice(0, 25)}") -> Bot pause otomatis.`
+          `[WA Takeover] Admin membalas manual ke ${sessionKeys.join(', ')} (teks="${body.slice(0, 25)}") -> Bot pause 30 menit.`
         );
         return;
       }
