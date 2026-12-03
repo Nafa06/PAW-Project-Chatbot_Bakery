@@ -1,5 +1,3 @@
-Langsung timpa atau buat file **`README.md`** di root folder proyekmu dengan isi di bawah ini. Strukturnya sudah disesuaikan dengan arsitektur terbaru proyekmu (termasuk pemisahan `app.js` & `server.js`, daftar endpoint, dan dokumentasi testing Vitest + Supertest):
-
 ```markdown
 # BakeryBot — Asisten Pemesanan Kue Otomatis (Express + PostgreSQL + Gemini AI + WhatsApp)
 
