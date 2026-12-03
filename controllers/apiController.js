@@ -2,7 +2,7 @@ const ProdukModel = require('../models/produkModel');
 const config = require('../config');
 
 const MAX_ESTIMASI = 100000000;
-const STATUS_VALID = ['Menunggu DP', 'Proses Dapur', 'Selesai', 'Dibatalkan'];
+const STATUS_VALID = ['Menunggu DP', 'Proses Dapur', 'Selesai', 'Batal'];
 
 function sanitizeText(value) {
   return String(value)
