@@ -57,7 +57,14 @@
             required 
             class="border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:border-selai"
           >
-          <input type="number" id="input-estimasi" placeholder="Harga Rp (Opsional/Auto)" min="0" class="border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:border-selai">
+          <input 
+            type="number" 
+            id="input-estimasi" 
+            placeholder="Harga Rp (Opsional/Auto)" 
+            min="0" 
+            max="100000000" 
+            class="border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:border-selai"
+          >
           
           <textarea id="input-rincian" rows="2" placeholder="Rincian Custom Pesanan Kue *" required minlength="3" class="border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:border-selai md:col-span-2"></textarea>
           
@@ -197,6 +204,15 @@
   </main>
 
   <script>
+    function escapeHtml(text) {
+      return String(text ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
     function showToast(message, isSuccess = true) {
       const toast = document.getElementById('toast-notif');
       toast.textContent = message;
@@ -284,24 +300,24 @@
           const rekapBody = document.getElementById('tabel-rekap');
           rekapBody.innerHTML = '';
           bakery.rekapPesanan.forEach(p => {
+            const id = Number(p.id);
             const currentStatus = (p.status || '').trim();
-            const safeRincian = String(p.rincian || '').replace(/"/g, '&quot;');
 
             rekapBody.innerHTML += `
               <tr class="hover:bg-gray-50 border-b border-gray-50">
-                <td class="py-3 px-4 font-bold text-selai">${p.deadline}</td>
-                <td class="py-3 px-4 font-semibold">${p.pelanggan} <br><span class="text-xs text-gray-400">${p.kontak}</span></td>
+                <td class="py-3 px-4 font-bold text-selai">${escapeHtml(p.deadline)}</td>
+                <td class="py-3 px-4 font-semibold">${escapeHtml(p.pelanggan)} <br><span class="text-xs text-gray-400">${escapeHtml(p.kontak)}</span></td>
                 
                 <td class="py-3 px-4 min-w-[200px]">
-                  <input type="text" id="edit-rincian-${p.id}" value="${safeRincian}" class="w-full border border-gray-200 rounded px-2 py-1 text-xs focus:border-selai">
+                  <input type="text" id="edit-rincian-${id}" value="${escapeHtml(p.rincian)}" class="w-full border border-gray-200 rounded px-2 py-1 text-xs focus:border-selai">
                 </td>
                 
                 <td class="py-3 px-4 min-w-[130px]">
-                  <input type="number" id="edit-estimasi-${p.id}" value="${p.estimasi}" min="0" class="w-28 border border-gray-200 rounded px-2 py-1 text-xs font-bold focus:border-selai">
+                  <input type="number" id="edit-estimasi-${id}" value="${escapeHtml(p.estimasi)}" min="0" max="100000000" class="w-28 border border-gray-200 rounded px-2 py-1 text-xs font-bold focus:border-selai">
                 </td>
 
                 <td class="py-3 px-4">
-                  <select id="edit-status-${p.id}" class="text-xs border rounded p-1 font-semibold bg-gray-50">
+                  <select id="edit-status-${id}" class="text-xs border rounded p-1 font-semibold bg-gray-50">
                     <option value="Menunggu DP" ${currentStatus === 'Menunggu DP' ? 'selected' : ''}>Menunggu DP</option>
                     <option value="Proses Dapur" ${currentStatus === 'Proses Dapur' ? 'selected' : ''}>Proses Dapur</option>
                     <option value="Selesai" ${currentStatus === 'Selesai' ? 'selected' : ''}>Selesai</option>
@@ -310,8 +326,8 @@
                 </td>
 
                 <td class="py-3 px-4 flex gap-1 items-center">
-                  <button onclick="simpanEdit(${p.id}, this)" class="bg-blue-600 text-white text-xs px-2.5 py-1 rounded hover:bg-blue-700 disabled:bg-gray-400 font-bold">Simpan</button>
-                  <button onclick="deletePesanan(${p.id})" class="bg-red-500 text-white text-xs px-2 py-1 rounded hover:bg-red-600 font-bold">Hapus</button>
+                  <button onclick="simpanEdit(${id}, this)" class="bg-blue-600 text-white text-xs px-2.5 py-1 rounded hover:bg-blue-700 disabled:bg-gray-400 font-bold">Simpan</button>
+                  <button onclick="deletePesanan(${id})" class="bg-red-500 text-white text-xs px-2 py-1 rounded hover:bg-red-600 font-bold">Hapus</button>
                 </td>
               </tr>`;
           });
@@ -319,13 +335,13 @@
           const katalogBody = document.getElementById('tabel-katalog');
           katalogBody.innerHTML = '';
           bakery.katalogDasar.forEach(p => {
-            katalogBody.innerHTML += `<tr class="border-b border-gray-100 last:border-0"><td class="py-2">${p.jenis}</td><td class="py-2 font-semibold">Rp ${Number(p.hargaDasar).toLocaleString('id-ID')}</td><td class="py-2 text-gray-500">${p.waktuNormal}</td></tr>`;
+            katalogBody.innerHTML += `<tr class="border-b border-gray-100 last:border-0"><td class="py-2">${escapeHtml(p.jenis)}</td><td class="py-2 font-semibold">Rp ${Number(p.hargaDasar).toLocaleString('id-ID')}</td><td class="py-2 text-gray-500">${escapeHtml(p.waktuNormal)}</td></tr>`;
           });
 
           const biayaBody = document.getElementById('tabel-biaya');
           biayaBody.innerHTML = '';
           bakery.biayaTambahan.forEach(p => {
-            biayaBody.innerHTML += `<tr class="border-b border-gray-100 last:border-0"><td class="py-2 font-semibold">${p.parameter}<br><span class="text-xs text-gray-500 font-normal">${p.ket}</span></td><td class="py-2 text-selai font-medium">${p.range}</td></tr>`;
+            biayaBody.innerHTML += `<tr class="border-b border-gray-100 last:border-0"><td class="py-2 font-semibold">${escapeHtml(p.parameter)}<br><span class="text-xs text-gray-500 font-normal">${escapeHtml(p.ket)}</span></td><td class="py-2 text-selai font-medium">${escapeHtml(p.range)}</td></tr>`;
           });
 
           loadStoreState();
@@ -467,15 +483,9 @@
     const chatMessages = document.getElementById('chat-messages');
     const botStatus = document.getElementById('bot-status');
 
-    function escapeHTML(str) {
-      const div = document.createElement('div');
-      div.textContent = str;
-      return div.innerHTML;
-    }
-
     function appendChatBubble(text, sender) {
       const wrapper = document.createElement('div');
-      const safeText = escapeHTML(text).replace(/\n/g, '<br>');
+      const safeText = escapeHtml(text).replace(/\n/g, '<br>');
 
       if (sender === 'user') {
         wrapper.className = 'flex flex-col gap-1 items-end pl-10';
