@@ -1,6 +1,16 @@
 const ProdukModel = require('../models/produkModel');
 const config = require('../config');
 
+const MAX_ESTIMASI = 100000000;
+const STATUS_VALID = ['Menunggu DP', 'Proses Dapur', 'Selesai', 'Dibatalkan'];
+
+function sanitizeText(value) {
+  return String(value)
+    .replace(/<[^>]*>/g, '')
+    .replace(/[<>]/g, '')
+    .trim();
+}
+
 exports.status = (req, res) => {
   res.json({
     status: 'ok',
@@ -21,32 +31,64 @@ exports.getAll = async (req, res) => {
 
 exports.createPesanan = async (req, res) => {
   try {
-    const { pelanggan, kontak, rincian, deadline, estimasiManual } = req.body;
+    const { pelanggan, kontak, rincian, deadline, estimasiManual } = req.body || {};
 
-    if (!pelanggan || !kontak || !rincian || !deadline) {
+    if (
+      typeof pelanggan !== 'string' ||
+      typeof kontak !== 'string' ||
+      typeof rincian !== 'string' ||
+      typeof deadline !== 'string'
+    ) {
+      return res.status(400).json({ sukses: false, pesan: 'Semua kolom bertanda * wajib diisi dengan teks valid!' });
+    }
+
+    const cleanPelanggan = sanitizeText(pelanggan);
+    const cleanKontak = kontak.trim();
+    const cleanRincian = sanitizeText(rincian);
+    const cleanDeadline = deadline.trim();
+
+    if (!cleanPelanggan || !cleanKontak || !cleanRincian || !cleanDeadline) {
       return res.status(400).json({ sukses: false, pesan: 'Semua kolom bertanda * wajib diisi!' });
     }
 
+    if (cleanRincian.length > 300) {
+      return res.status(400).json({ sukses: false, pesan: 'Rincian pesanan maksimal 300 karakter!' });
+    }
+
     const regexKontak = /^\+?[0-9]{8,15}$/;
-    if (!regexKontak.test(kontak.trim())) {
+    if (!regexKontak.test(cleanKontak)) {
       return res.status(400).json({ sukses: false, pesan: 'Nomor kontak WA tidak valid! Harus berupa angka (8-15 digit).' });
     }
 
     const regexNama = /^[a-zA-Z\s'.]{2,50}$/;
-    if (!regexNama.test(pelanggan.trim())) {
-      return res.status(400).json({ sukses: false, pesan: 'Nama pelanggan hanya boleh berisi huruf dan spasi!' });
+    if (!regexNama.test(cleanPelanggan)) {
+      return res.status(400).json({ sukses: false, pesan: 'Nama pelanggan hanya boleh berisi huruf dan spasi (2-50 karakter)!' });
     }
 
     const regexTanggal = /^(\d{2}\/\d{2}\/\d{4}|\d{4}-\d{2}-\d{2}|\d{2}\s[A-Za-z]{3}\s\d{4})$/;
-    if (!regexTanggal.test(deadline.trim())) {
+    if (!regexTanggal.test(cleanDeadline)) {
       return res.status(400).json({ sukses: false, pesan: 'Format tanggal/deadline tidak valid!' });
     }
 
-    let estimasi = parseInt(estimasiManual, 10);
+    let estimasi = 0;
+    const hasManualEstimasi =
+      estimasiManual !== undefined &&
+      estimasiManual !== null &&
+      String(estimasiManual).trim() !== '';
 
-    if (isNaN(estimasi) || estimasi === null || estimasi === undefined || estimasi === 0) {
-      estimasi = 0;
-      const rincianLower = (rincian || '').toLowerCase();
+    if (hasManualEstimasi) {
+      const angkaManual = Number(estimasiManual);
+      if (!Number.isInteger(angkaManual) || angkaManual < 0 || angkaManual > MAX_ESTIMASI) {
+        return res.status(400).json({
+          sukses: false,
+          pesan: `Estimasi harga harus berupa angka bulat antara 0 sampai Rp ${MAX_ESTIMASI.toLocaleString('id-ID')}!`
+        });
+      }
+      estimasi = angkaManual;
+    }
+
+    if (estimasi === 0) {
+      const rincianLower = cleanRincian.toLowerCase();
 
       if (rincianLower.includes('20cm')) estimasi += 200000;
       else if (rincianLower.includes('16cm')) estimasi += 150000;
@@ -54,16 +96,16 @@ exports.createPesanan = async (req, res) => {
       else estimasi += 100000;
 
       let deadlineDate;
-      if (deadline.includes('/')) {
-        const [day, month, year] = deadline.split('/');
+      if (cleanDeadline.includes('/')) {
+        const [day, month, year] = cleanDeadline.split('/');
         deadlineDate = new Date(`${year}-${month}-${day}`);
       } else {
-        deadlineDate = new Date(deadline);
+        deadlineDate = new Date(cleanDeadline);
       }
-      
+
       const today = new Date();
       today.setHours(0, 0, 0, 0);
-      
+
       const selisihWaktu = deadlineDate.getTime() - today.getTime();
       const selisihHari = Math.ceil(selisihWaktu / (1000 * 60 * 60 * 24));
 
@@ -78,33 +120,56 @@ exports.createPesanan = async (req, res) => {
       if (keywordsTopping.some(kata => rincianLower.includes(kata))) estimasi += 15000;
     }
 
-    estimasi = Math.max(0, Number(estimasi) || 0);
-
     const pesananBaru = await ProdukModel.createPesanan({
-      pelanggan: pelanggan.trim(),
-      kontak: kontak.trim(),
-      rincian,
-      deadline: deadline.trim(),
+      pelanggan: cleanPelanggan,
+      kontak: cleanKontak,
+      rincian: cleanRincian,
+      deadline: cleanDeadline,
       estimasi
     });
 
     res.status(201).json({ sukses: true, data: pesananBaru });
   } catch (err) {
-    console.error("Error SQL Insert:", err);
-    res.status(500).json({ sukses: false, pesan: err.message });
+    console.error('Error SQL Insert:', err);
+    res.status(500).json({ sukses: false, pesan: 'Terjadi kesalahan pada server saat menyimpan pesanan.' });
   }
 };
 
 exports.updatePesanan = async (req, res) => {
   try {
     const { id } = req.params;
-    const { rincian, estimasi, status } = req.body;
+    if (!/^\d+$/.test(String(id))) {
+      return res.status(400).json({ sukses: false, pesan: 'ID pesanan tidak valid!' });
+    }
 
-    const parsedEstimasi = estimasi !== undefined && estimasi !== null ? parseInt(estimasi, 10) : undefined;
-    const finalEstimasi = isNaN(parsedEstimasi) ? undefined : Math.max(0, parsedEstimasi);
+    const { rincian, estimasi, status } = req.body || {};
+
+    let cleanRincian;
+    if (rincian !== undefined) {
+      if (typeof rincian !== 'string') {
+        return res.status(400).json({ sukses: false, pesan: 'Rincian harus berupa teks!' });
+      }
+      cleanRincian = sanitizeText(rincian);
+      if (!cleanRincian || cleanRincian.length > 300) {
+        return res.status(400).json({ sukses: false, pesan: 'Rincian tidak boleh kosong dan maksimal 300 karakter!' });
+      }
+    }
+
+    let finalEstimasi;
+    if (estimasi !== undefined && estimasi !== null && String(estimasi).trim() !== '') {
+      const parsedEstimasi = Number(estimasi);
+      if (!Number.isInteger(parsedEstimasi) || parsedEstimasi < 0 || parsedEstimasi > MAX_ESTIMASI) {
+        return res.status(400).json({ sukses: false, pesan: 'Estimasi harga tidak valid!' });
+      }
+      finalEstimasi = parsedEstimasi;
+    }
+
+    if (status !== undefined && !STATUS_VALID.includes(status)) {
+      return res.status(400).json({ sukses: false, pesan: 'Status pesanan tidak valid!' });
+    }
 
     const updated = await ProdukModel.updatePesanan(id, {
-      rincian,
+      rincian: cleanRincian,
       estimasi: finalEstimasi,
       status
     });
@@ -112,18 +177,22 @@ exports.updatePesanan = async (req, res) => {
     if (!updated) return res.status(404).json({ sukses: false, pesan: 'Pesanan tidak ditemukan' });
     res.json({ sukses: true, data: updated });
   } catch (err) {
-    res.status(500).json({ sukses: false, pesan: err.message });
+    res.status(500).json({ sukses: false, pesan: 'Terjadi kesalahan pada server saat memperbarui pesanan.' });
   }
 };
 
 exports.deletePesanan = async (req, res) => {
   try {
     const { id } = req.params;
+    if (!/^\d+$/.test(String(id))) {
+      return res.status(400).json({ sukses: false, pesan: 'ID pesanan tidak valid!' });
+    }
+
     const deleted = await ProdukModel.deletePesanan(id);
     if (!deleted) return res.status(404).json({ sukses: false, pesan: 'Pesanan tidak ditemukan' });
     res.json({ sukses: true, data: deleted });
   } catch (err) {
-    res.status(500).json({ sukses: false, pesan: err.message });
+    res.status(500).json({ sukses: false, pesan: 'Terjadi kesalahan pada server saat menghapus pesanan.' });
   }
 };
 
