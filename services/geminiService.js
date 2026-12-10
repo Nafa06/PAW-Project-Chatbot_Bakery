@@ -28,6 +28,13 @@ const BULAN_INDO = {
   des: '12', desember: '12'
 };
 
+const createAiServiceError = (code, status, message) => {
+  const err = new Error(message);
+  err.code = code;
+  err.status = status;
+  return err;
+};
+
 const getCompactCatalogPrompt = async () => {
   const now = Date.now();
   if (catalogCache.text && now < catalogCache.expiresAt) {
@@ -270,7 +277,6 @@ const cekKapasitasDanBentrok = async (deadlineStr) => {
   };
 };
 
-// Pastikan pesan luar jam operasional selalu ditambahkan secara konsisten
 const appendOutsideHoursNote = (replyText, store) => {
   if (!store.isAdminOffline) return replyText;
 
@@ -422,6 +428,24 @@ const withTimeout = (promise, ms) => {
 };
 
 const callGeminiWithFallback = async (contents, config) => {
+  const isUnitTest = process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
+
+  if (!isUnitTest && !String(process.env.GEMINI_API_KEY || '').trim()) {
+    throw createAiServiceError(
+      'MISSING_API_KEY',
+      503,
+      'Konfigurasi layanan AI belum tersedia di server.'
+    );
+  }
+
+  if (!isUnitTest && String(process.env.SIMULATE_QUOTA_EXCEEDED || '').toLowerCase() === 'true') {
+    throw createAiServiceError(
+      'QUOTA_EXCEEDED',
+      429,
+      '429 RESOURCE_EXHAUSTED: Quota exceeded for quota metric generativelanguage.googleapis.com'
+    );
+  }
+
   const candidateModels = [
     'gemini-3.5-flash-lite',
     'gemini-3.1-flash-lite',
@@ -434,6 +458,7 @@ const callGeminiWithFallback = async (contents, config) => {
     const currentModel = candidateModels[i];
 
     try {
+      const startTime = Date.now();
       console.log(`[Attempt ${i + 1}/${candidateModels.length}] Mengirim ke ${currentModel}...`);
 
       const req = ai.models.generateContent({
@@ -443,7 +468,28 @@ const callGeminiWithFallback = async (contents, config) => {
       });
 
       const response = await withTimeout(req, 15000);
-      console.log(`[Sukses] Respons diterima dari ${currentModel}`);
+      const latencyMs = Date.now() - startTime;
+      const usage = response?.usageMetadata || null;
+
+      console.log(
+        `[Sukses] Model: ${currentModel} | Latency: ${latencyMs} ms` +
+        (usage
+          ? ` | Token (Input: ${usage.promptTokenCount ?? '-'}, Output: ${usage.candidatesTokenCount ?? '-'}, Total: ${usage.totalTokenCount ?? '-'})`
+          : '')
+      );
+
+      response._evalMeta = {
+        model: currentModel,
+        latencyMs,
+        tokenUsage: usage
+          ? {
+              inputTokens: usage.promptTokenCount ?? 0,
+              outputTokens: usage.candidatesTokenCount ?? 0,
+              totalTokens: usage.totalTokenCount ?? 0
+            }
+          : null
+      };
+
       return response;
     } catch (err) {
       lastError = err;
@@ -466,6 +512,7 @@ const callGeminiWithFallback = async (contents, config) => {
 
 const generateChatReply = async (userMessage, options = {}) => {
   const { sessionId = 'web-default', defaultKontak = null } = options;
+  const requestStartTime = Date.now();
 
   const kapasitasInfo = await cekKapasitasDanBentrok(null);
   const catalogPrompt = await getCompactCatalogPrompt();
@@ -492,6 +539,7 @@ const generateChatReply = async (userMessage, options = {}) => {
     };
 
     const response = await callGeminiWithFallback(history, geminiConfig);
+    const totalLatencyMs = Date.now() - requestStartTime;
 
     if (response.functionCalls && response.functionCalls.length > 0) {
       const call = response.functionCalls[0];
@@ -548,7 +596,11 @@ const generateChatReply = async (userMessage, options = {}) => {
         }
 
         trimHistorySafely(history);
-        return { reply: replyText, orderCreated: false };
+        return {
+          reply: replyText,
+          orderCreated: false,
+          meta: { ...followUpResponse._evalMeta, totalLatencyMs: Date.now() - requestStartTime }
+        };
       }
 
       // 2. Eksekusi Simpan Pesanan Baru
@@ -594,7 +646,11 @@ const generateChatReply = async (userMessage, options = {}) => {
           }
 
           trimHistorySafely(history);
-          return { reply: rejectText, orderCreated: false };
+          return {
+            reply: rejectText,
+            orderCreated: false,
+            meta: { ...rejectResponse._evalMeta, totalLatencyMs: Date.now() - requestStartTime }
+          };
         }
 
         const cleanKontak = String(defaultKontak || args.kontak || '').replace(/[^0-9+]/g, '') || '-';
@@ -659,7 +715,8 @@ const generateChatReply = async (userMessage, options = {}) => {
 
         return {
           reply: replyText,
-          orderCreated: true
+          orderCreated: true,
+          meta: { ...response._evalMeta, totalLatencyMs: Date.now() - requestStartTime }
         };
       }
 
@@ -726,7 +783,8 @@ const generateChatReply = async (userMessage, options = {}) => {
 
         return {
           reply: replyText,
-          orderCreated: false
+          orderCreated: false,
+          meta: { ...response._evalMeta, totalLatencyMs: Date.now() - requestStartTime }
         };
       }
     }
@@ -752,7 +810,8 @@ const generateChatReply = async (userMessage, options = {}) => {
 
     return {
       reply: replyText,
-      orderCreated: false
+      orderCreated: false,
+      meta: { ...response._evalMeta, totalLatencyMs }
     };
   } catch (error) {
     history.splice(startLength);
