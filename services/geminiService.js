@@ -2,6 +2,7 @@ const { Type } = require('@google/genai');
 const { ai } = require('../config/gemini');
 const ProdukModel = require('../models/produkModel');
 const storeState = require('../config/storeState');
+const telegramService = require('./telegramService');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -673,6 +674,19 @@ const generateChatReply = async (userMessage, options = {}) => {
         });
 
         await cekKapasitasDanBentrok(args.deadline);
+
+        const sumberChat = defaultKontak ? 'Chatbot WhatsApp' : 'Chatbot Web';
+        await telegramService.notifyNewOrder(
+          {
+            ...savedOrder,
+            pelanggan: savedOrder?.pelanggan ?? args.pelanggan,
+            kontak: savedOrder?.kontak ?? cleanKontak,
+            rincian: savedOrder?.rincian ?? args.rincian,
+            deadline: savedOrder?.deadline ?? args.deadline,
+            estimasi: savedOrder?.estimasi ?? cleanEstimasi
+          },
+          sumberChat
+        );
 
         const baseReply =
           `Pesanan berhasil dicatat ke sistem! ✅\n\n` +

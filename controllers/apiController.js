@@ -1,8 +1,10 @@
 const ProdukModel = require('../models/produkModel');
 const config = require('../config');
+const pesananService = require('../services/pesananService');
+const telegramService = require('../services/telegramService');
 
 const MAX_ESTIMASI = 100000000;
-const STATUS_VALID = ['Menunggu DP', 'Proses Dapur', 'Selesai', 'Batal'];
+const { STATUS_VALID } = pesananService;
 
 function sanitizeText(value) {
   return String(value)
@@ -121,14 +123,17 @@ exports.createPesanan = async (req, res) => {
     }
 
     const pesananBaru = await ProdukModel.createPesanan({
-      pelanggan: cleanPelanggan,
-      kontak: cleanKontak,
-      rincian: cleanRincian,
-      deadline: cleanDeadline,
-      estimasi
-    });
+  pelanggan: cleanPelanggan,
+  kontak: cleanKontak,
+  rincian: cleanRincian,
+  deadline: cleanDeadline,
+  estimasi
+});
 
-    res.status(201).json({ sukses: true, data: pesananBaru });
+// Kirim notifikasi ke Telegram (gagal kirim tidak menggagalkan transaksi web)
+await telegramService.notifyNewOrder(pesananBaru, 'Form Web');
+
+res.status(201).json({ sukses: true, data: pesananBaru });
   } catch (err) {
     console.error('Error SQL Insert:', err);
     res.status(500).json({ sukses: false, pesan: 'Terjadi kesalahan pada server saat menyimpan pesanan.' });
